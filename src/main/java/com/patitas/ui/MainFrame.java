@@ -17,10 +17,13 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.RenderingHints;
 import java.io.File;
-import java.io.FileWriter;
-import java.io.IOException;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -30,7 +33,6 @@ import java.util.Locale;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -41,726 +43,604 @@ import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.SwingConstants;
-import javax.swing.border.Border;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
-import javax.swing.table.JTableHeader;
-import org.jfree.chart.ChartFactory;
-import org.jfree.chart.ChartPanel;
-import org.jfree.chart.JFreeChart;
-import org.jfree.chart.axis.CategoryAxis;
-import org.jfree.chart.axis.CategoryLabelPositions;
-import org.jfree.chart.plot.CategoryPlot;
-import org.jfree.chart.renderer.category.BarRenderer;
-import org.jfree.data.category.DefaultCategoryDataset;
 
 public class MainFrame extends JFrame {
-    private static final Color FONDO_APP = new Color(0xF4, 0xF6, 0xF9);
-    private static final Color BLANCO_TARJETA = Color.WHITE;
-    private static final Color AZUL_PRIMARIO = new Color(0x1E, 0x3A, 0x5F);
-    private static final Color AZUL_ACENTO = new Color(0x25, 0x63, 0xEB);
-    private static final Color TEXTO_OSCURO = new Color(0x1F, 0x29, 0x37);
-    private static final Color TEXTO_SECUNDARIO = new Color(0x6B, 0x72, 0x80);
-    private static final Color BORDE_SUAVE = new Color(0xD1, 0xD5, 0xDB);
+    private static final String[] COLUMNAS_ANOMALIAS = {
+        "fila_csv",
+        "id_caso",
+        "nombre",
+        "especie",
+        "edad_meses",
+        "gravedad",
+        "fecha_ingreso",
+        "fecha_ultima_atencion",
+        "costo_estimado",
+        "vacunado",
+        "esterilizado",
+        "urgencia_vital",
+        "motivo_rechazo",
+        "columnas_invalidas"
+    };
 
-    private static final Color EMERGENCIA_BG = new Color(0xFE, 0xE2, 0xE2);
-    private static final Color EMERGENCIA_FG = new Color(0x99, 0x1B, 0x1B);
-    private static final Color CUBIERTO_BG = new Color(0xDC, 0xFC, 0xE7);
-    private static final Color CUBIERTO_FG = new Color(0x16, 0x65, 0x34);
-    private static final Color ALERTA_BG = new Color(0xFE, 0xF3, 0xC7);
-    private static final Color ALERTA_FG = new Color(0x92, 0x40, 0x0E);
+    private static final String[] COLUMNAS_RANKING = {
+        "Posición",
+        "ID",
+        "Nombre",
+        "Especie",
+        "Gravedad",
+        "Días sin atención",
+        "Puntuación",
+        "Costo ajustado",
+        "Estado",
+        "Explicación"
+    };
 
-    private static final Font FUENTE_TITULO = new Font("Segoe UI", Font.BOLD, 18);
-    private static final Font FUENTE_SUBTITULO = new Font("Segoe UI", Font.PLAIN, 12);
-    private static final Font FUENTE_SECCION = new Font("Segoe UI", Font.BOLD, 13);
-    private static final Font FUENTE_NORMAL = new Font("Segoe UI", Font.PLAIN, 12);
-    private static final Font FUENTE_BOLD = new Font("Segoe UI", Font.BOLD, 12);
-    private static final Font FUENTE_METRICA = new Font("Segoe UI", Font.BOLD, 18);
-
-    private final CasoRepository casoRepository = new CasoRepository();
-    private final EtlService etlService = new EtlService(casoRepository);
+    private final CasoRepository casoRepository;
+    private final EtlService etlService;
     private final PresupuestoSelector presupuestoSelector = new PresupuestoSelector();
     private final IndicadoresService indicadoresService = new IndicadoresService();
     private final EscenarioService escenarioService = new EscenarioService();
-    private final ConfiguracionModelo config = new ConfiguracionModelo();
 
+    private final ConfiguracionModelo configuracion = new ConfiguracionModelo();
+
+    // Pestaña 1: ETL
+    private final DefaultTableModel modeloAnomalias;
+    private final JTable tablaAnomalias;
+    private final JCheckBox chkReemplazar;
+    private final JLabel lblResumenCarga;
+
+    // Pestaña 2: Tablero e Indicadores
+    private final JLabel lblTotalPendientes = new JLabel("0");
+    private final JLabel lblCriticosPendientes = new JLabel("0");
+    private final JLabel lblCoberturaPresupuesto = new JLabel("0.0%");
+    private final JLabel lblCasosCubiertos = new JLabel("0.0%");
+    private final JLabel lblCostoMedio = new JLabel("$0.00");
+    private final JLabel lblDiasPromedio = new JLabel("0.0 días");
+    private final JLabel lblCostoCubierto = new JLabel("$0.00");
+    private final JLabel lblPresupuestoRestante = new JLabel("$0.00");
+    private final JLabel lblAlertaInsuficientes = new JLabel("");
+    private final JPanel panelGraficas;
+
+    // Pestaña 3: Ranking y Explicación
+    private final DefaultTableModel modeloRanking;
+    private final JTable tablaRanking;
+    private final JTextArea txtDetalleExplicacion;
+
+    // Pestaña 4: Escenarios y Parámetros
+    private final JTextField txtPresupuestoSemanal = new JTextField("5000.0", 10);
+    private final JTextField txtFactorCosto = new JTextField("1.0", 10);
+    private final JTextField txtPesoGravedad = new JTextField("0.40", 10);
+    private final JTextField txtPesoDias = new JTextField("0.25", 10);
+    private final JTextField txtPesoVulnerabilidad = new JTextField("0.20", 10);
+    private final JTextField txtPesoRiesgo = new JTextField("0.15", 10);
+    private final JTextArea txtComparacionEscenarios = new JTextArea();
+
+    // Cache de evaluación actual
     private List<CasoAnimal> casosActuales = new ArrayList<>();
     private List<ResultadoEvaluacion> evaluacionesActuales = new ArrayList<>();
-
-    // Componentes Carga ETL
-    private JLabel lblResumenEtl;
-    private DefaultTableModel modeloAnomalias;
-    private JTable tablaAnomalias;
-
-    // Componentes Tablero
-    private JLabel lblCriticos;
-    private JLabel lblCoberturaPresupuesto;
-    private JLabel lblCasosCubiertos;
-    private JLabel lblCostoMedio;
-    private JLabel lblDiasPromedio;
-    private JPanel panelAlertaTablero;
-    private JLabel lblAlertaTablero;
-    private DefaultCategoryDataset datasetGrafica;
-
-    // Componentes Ranking y Explicación
-    private JComboBox<String> cmbEspecie;
-    private JComboBox<String> cmbGravedadMin;
-    private DefaultTableModel modeloRanking;
-    private JTable tablaRanking;
-    private JTextArea txtExplicacion;
-
-    // Componentes Escenarios
-    private JTextField txtPresupuesto;
-    private JTextField txtFactorCosto;
-    private JTextField txtPesoGravedad;
-    private JTextField txtPesoDias;
-    private JTextField txtPesoVuln;
-    private JTextField txtPesoRiesgo;
-    private JTextArea txtComparacionEscenarios;
+    private ResumenIndicadores indicadoresActuales = new ResumenIndicadores();
+    private String ultimoResumenEtl = "Sin carga realizada aún.";
 
     public MainFrame() {
+        this.casoRepository = new CasoRepository();
+        this.etlService = new EtlService(this.casoRepository);
+
+        configurarValoresInicialesModelo();
+
         setTitle("Patitas Decide - Apoyo a Decisiones Veterinarias");
-        setSize(1160, 740);
+        setSize(1320, 760);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
 
-        initComponentes();
-        cargarDatosDesdeBd();
-    }
+        // Encabezado superior + botón Exportar reporte (.txt)
+        JPanel banner = new JPanel(new BorderLayout());
+        banner.setBackground(new Color(23, 58, 94));
+        banner.setBorder(BorderFactory.createEmptyBorder(12, 18, 12, 18));
 
-    private Border bordeTarjeta() {
-        return BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDE_SUAVE, 1, true),
-                BorderFactory.createEmptyBorder(12, 14, 12, 14)
-        );
-    }
+        JLabel lblTitulo = new JLabel("PATITAS DECIDE");
+        lblTitulo.setForeground(Color.WHITE);
+        lblTitulo.setFont(new Font("SansSerif", Font.BOLD, 20));
 
-    private void estilizarTarjeta(JPanel panel) {
-        panel.setBackground(BLANCO_TARJETA);
-        panel.setBorder(bordeTarjeta());
-    }
+        JLabel lblSubtitulo = new JLabel("Sistema de apoyo a decisiones veterinarias y asignación presupuestal");
+        lblSubtitulo.setForeground(new Color(203, 213, 225));
+        lblSubtitulo.setFont(new Font("SansSerif", Font.PLAIN, 12));
 
-    private void estilizarBotonPrimario(JButton boton) {
-        boton.setContentAreaFilled(false);
-        boton.setOpaque(true);
-        boton.setBackground(AZUL_ACENTO);
-        boton.setForeground(Color.WHITE);
-        boton.setFont(FUENTE_BOLD);
-        boton.setFocusPainted(false);
-        boton.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(AZUL_PRIMARIO, 1, true),
-                BorderFactory.createEmptyBorder(8, 14, 8, 14)
-        ));
-    }
-
-    private void estilizarBotonSecundario(JButton boton) {
-        boton.setContentAreaFilled(false);
-        boton.setOpaque(true);
-        boton.setBackground(BLANCO_TARJETA);
-        boton.setForeground(TEXTO_OSCURO);
-        boton.setFont(FUENTE_BOLD);
-        boton.setFocusPainted(false);
-        boton.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDE_SUAVE, 1, true),
-                BorderFactory.createEmptyBorder(7, 12, 7, 12)
-        ));
-    }
-
-    private void estilizarTabla(JTable tabla, int columnaEstado) {
-        tabla.setFont(FUENTE_NORMAL);
-        tabla.setRowHeight(26);
-        tabla.setGridColor(new Color(0xE5, 0xE7, 0xEB));
-        tabla.setShowVerticalLines(false);
-        tabla.setSelectionBackground(new Color(0xDB, 0xEA, 0xFE));
-        tabla.setSelectionForeground(TEXTO_OSCURO);
-
-        JTableHeader header = tabla.getTableHeader();
-        if (header != null) {
-            header.setFont(FUENTE_BOLD);
-            header.setBackground(new Color(0xE5, 0xE7, 0xEB));
-            header.setForeground(TEXTO_OSCURO);
-        }
-
-        if (columnaEstado >= 0 && columnaEstado < tabla.getColumnCount()) {
-            tabla.getColumnModel().getColumn(columnaEstado).setCellRenderer(new DefaultTableCellRenderer() {
-                @Override
-                public Component getTableCellRendererComponent(JTable table, Object value,
-                                                               boolean isSelected, boolean hasFocus,
-                                                               int row, int column) {
-                    Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-                    setFont(FUENTE_BOLD);
-                    setHorizontalAlignment(SwingConstants.CENTER);
-                    if (isSelected) {
-                        return c;
-                    }
-                    String estado = value != null ? value.toString() : "";
-                    switch (estado) {
-                        case "EMERGENCIA" -> {
-                            c.setBackground(EMERGENCIA_BG);
-                            c.setForeground(EMERGENCIA_FG);
-                        }
-                        case "CUBIERTO" -> {
-                            c.setBackground(CUBIERTO_BG);
-                            c.setForeground(CUBIERTO_FG);
-                        }
-                        case "PRIORIDAD_ALTA_SIN_COBERTURA" -> {
-                            c.setBackground(ALERTA_BG);
-                            c.setForeground(ALERTA_FG);
-                        }
-                        default -> {
-                            c.setBackground(row % 2 == 0 ? BLANCO_TARJETA : new Color(0xF9, 0xFA, 0xFB));
-                            c.setForeground(TEXTO_OSCURO);
-                        }
-                    }
-                    return c;
-                }
-            });
-        }
-    }
-
-    private void initComponentes() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setBackground(FONDO_APP);
-        root.setBorder(BorderFactory.createEmptyBorder(8, 10, 10, 10));
-        setContentPane(root);
-
-        JPanel barraSuperior = new JPanel(new BorderLayout());
-        barraSuperior.setBackground(AZUL_PRIMARIO);
-        barraSuperior.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
-
-        JPanel textosHeader = new JPanel(new GridLayout(2, 1, 0, 2));
-        textosHeader.setOpaque(false);
-        JLabel titulo = new JLabel("PATITAS DECIDE");
-        titulo.setFont(FUENTE_TITULO);
-        titulo.setForeground(Color.WHITE);
-
-        JLabel subtitulo = new JLabel("Sistema de apoyo a decisiones veterinarias y asignación presupuestal");
-        subtitulo.setFont(FUENTE_SUBTITULO);
-        subtitulo.setForeground(new Color(0xBF, 0xDB, 0xFE));
-
-        textosHeader.add(titulo);
-        textosHeader.add(subtitulo);
+        JPanel titulos = new JPanel(new BorderLayout());
+        titulos.setOpaque(false);
+        titulos.add(lblTitulo, BorderLayout.NORTH);
+        titulos.add(lblSubtitulo, BorderLayout.SOUTH);
 
         JButton btnExportar = new JButton("Exportar reporte (.txt)");
-        estilizarBotonSecundario(btnExportar);
-        btnExportar.addActionListener(e -> exportarReporte());
+        btnExportar.setFont(new Font("SansSerif", Font.BOLD, 12));
+        btnExportar.setFocusPainted(false);
+        btnExportar.addActionListener(e -> exportarReporteTxt());
 
-        barraSuperior.add(textosHeader, BorderLayout.WEST);
-        barraSuperior.add(btnExportar, BorderLayout.EAST);
-        root.add(barraSuperior, BorderLayout.NORTH);
+        banner.add(titulos, BorderLayout.WEST);
+        banner.add(btnExportar, BorderLayout.EAST);
 
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.setFont(FUENTE_BOLD);
-        tabs.setBackground(BLANCO_TARJETA);
-        tabs.addTab("1. Carga de Datos (ETL)", crearPanelCargaEtl());
-        tabs.addTab("2. Tablero e Indicadores", crearPanelTablero());
-        tabs.addTab("3. Ranking y Explicación", crearPanelRanking());
-        tabs.addTab("4. Escenarios y Parámetros", crearPanelEscenarios());
+        // Pestaña 1: ETL
+        JPanel panelEtl = new JPanel(new BorderLayout(10, 10));
+        panelEtl.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
 
-        root.add(tabs, BorderLayout.CENTER);
-    }
+        JPanel barraAcciones = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 6));
+        JButton btnCargarCsv = new JButton("Cargar archivo CSV...") {
+            @Override
+            protected void paintComponent(Graphics g) {
+                g.setColor(Color.BLACK);
+                g.fillRect(0, 0, getWidth(), getHeight());
+                super.paintComponent(g);
+            }
+        };
+        btnCargarCsv.setFont(new Font("SansSerif", Font.BOLD, 12));
+        btnCargarCsv.setForeground(Color.WHITE);
+        btnCargarCsv.setOpaque(false);
+        btnCargarCsv.setContentAreaFilled(false);
+        btnCargarCsv.setBorderPainted(false);
+        btnCargarCsv.setFocusPainted(false);
 
-    private JPanel crearPanelCargaEtl() {
-        JPanel panel = new JPanel(new BorderLayout(10, 10));
-        panel.setBackground(FONDO_APP);
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 10, 10, 10));
+        chkReemplazar = new JCheckBox("Reemplazar casos anteriores en BD", true);
+        lblResumenCarga = new JLabel(ultimoResumenEtl);
+        lblResumenCarga.setFont(new Font("SansSerif", Font.BOLD, 12));
 
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 8));
-        estilizarTarjeta(top);
+        barraAcciones.add(btnCargarCsv);
+        barraAcciones.add(chkReemplazar);
+        barraAcciones.add(lblResumenCarga);
 
-        JButton btnSeleccionarCsv = new JButton("Cargar archivo CSV...");
-        estilizarBotonPrimario(btnSeleccionarCsv);
-
-        JCheckBox chkReemplazar = new JCheckBox("Reemplazar casos anteriores en BD", true);
-        chkReemplazar.setFont(FUENTE_NORMAL);
-        chkReemplazar.setBackground(BLANCO_TARJETA);
-        chkReemplazar.setForeground(TEXTO_OSCURO);
-
-        lblResumenEtl = new JLabel("Sin cargas ejecutadas en esta sesión.");
-        lblResumenEtl.setFont(FUENTE_BOLD);
-        lblResumenEtl.setForeground(TEXTO_SECUNDARIO);
-
-        btnSeleccionarCsv.addActionListener(e -> seleccionarYProcesarCsv(chkReemplazar.isSelected()));
-
-        top.add(btnSeleccionarCsv);
-        top.add(chkReemplazar);
-        top.add(lblResumenEtl);
-
-        modeloAnomalias = new DefaultTableModel(
-                new Object[]{"Fila CSV", "ID Raw", "Nombre Raw", "Motivo de Rechazo"}, 0
-        ) {
+        modeloAnomalias = new DefaultTableModel(COLUMNAS_ANOMALIAS, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return false;
             }
         };
         tablaAnomalias = new JTable(modeloAnomalias);
-        estilizarTabla(tablaAnomalias, -1);
+        tablaAnomalias.setRowHeight(24);
+        tablaAnomalias.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        configurarAnchosAnomalias();
+
+        int idxColsInvalidas = modeloAnomalias.findColumn("columnas_invalidas");
+        tablaAnomalias.setDefaultRenderer(Object.class, new ColumnaInvalidaRenderer(idxColsInvalidas));
 
         JScrollPane scrollAnomalias = new JScrollPane(tablaAnomalias);
-        scrollAnomalias.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDE_SUAVE, 1, true),
-                BorderFactory.createTitledBorder("Anomalías detectadas durante la carga ETL")
-        ));
-        scrollAnomalias.getViewport().setBackground(BLANCO_TARJETA);
+        scrollAnomalias.setBorder(BorderFactory.createTitledBorder("Anomalías detectadas durante la carga ETL"));
 
-        panel.add(top, BorderLayout.NORTH);
-        panel.add(scrollAnomalias, BorderLayout.CENTER);
-        return panel;
-    }
+        panelEtl.add(barraAcciones, BorderLayout.NORTH);
+        panelEtl.add(scrollAnomalias, BorderLayout.CENTER);
 
-    private JPanel crearPanelTablero() {
-        JPanel panel = new JPanel(new BorderLayout(12, 12));
-        panel.setBackground(FONDO_APP);
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 10, 10, 10));
+        // Pestaña 2: Tablero e Indicadores
+        panelGraficas = crearPanelGraficas();
+        JPanel panelIndicadores = crearPanelIndicadores();
 
-        JPanel gridTarjetas = new JPanel(new GridLayout(2, 3, 12, 12));
-        gridTarjetas.setOpaque(false);
-
-        lblCriticos = crearTarjeta(gridTarjetas, "Casos críticos pendientes (gravedad ≥ 4)");
-        lblCoberturaPresupuesto = crearTarjeta(gridTarjetas, "Cobertura del presupuesto (%)");
-        lblCasosCubiertos = crearTarjeta(gridTarjetas, "Casos cubiertos (%)");
-        lblCostoMedio = crearTarjeta(gridTarjetas, "Costo medio por caso ($)");
-        lblDiasPromedio = crearTarjeta(gridTarjetas, "Días promedio sin atención");
-
-        panelAlertaTablero = new JPanel(new BorderLayout());
-        estilizarTarjeta(panelAlertaTablero);
-        lblAlertaTablero = new JLabel("Estado: Listo", JLabel.CENTER);
-        lblAlertaTablero.setFont(FUENTE_BOLD);
-        panelAlertaTablero.add(lblAlertaTablero, BorderLayout.CENTER);
-        gridTarjetas.add(panelAlertaTablero);
-
-        datasetGrafica = new DefaultCategoryDataset();
-        JFreeChart chart = ChartFactory.createBarChart(
-                "Puntuación de Prioridad por Caso",
-                "Caso",
-                "Puntuación (0-100)",
-                datasetGrafica
-        );
-        estilizarGrafica(chart);
-
-        ChartPanel chartPanel = new ChartPanel(chart);
-        chartPanel.setPreferredSize(new Dimension(600, 320));
-        chartPanel.setBackground(BLANCO_TARJETA);
-        chartPanel.setBorder(bordeTarjeta());
-
-        panel.add(gridTarjetas, BorderLayout.NORTH);
-        panel.add(chartPanel, BorderLayout.CENTER);
-        return panel;
-    }
-
-    private void estilizarGrafica(JFreeChart chart) {
-        chart.setBackgroundPaint(BLANCO_TARJETA);
-        chart.getTitle().setFont(FUENTE_SECCION);
-        chart.getTitle().setPaint(TEXTO_OSCURO);
-
-        CategoryPlot plot = chart.getCategoryPlot();
-        plot.setBackgroundPaint(new Color(0xF8, 0xFA, 0xFC));
-        plot.setRangeGridlinePaint(new Color(0xE2, 0xE8, 0xF0));
-        plot.setOutlinePaint(BORDE_SUAVE);
-
-        BarRenderer renderer = (BarRenderer) plot.getRenderer();
-        renderer.setSeriesPaint(0, AZUL_ACENTO);
-        renderer.setShadowVisible(false);
-
-        CategoryAxis domainAxis = plot.getDomainAxis();
-        domainAxis.setLabelFont(FUENTE_BOLD);
-        domainAxis.setTickLabelFont(FUENTE_NORMAL);
-        domainAxis.setCategoryLabelPositions(CategoryLabelPositions.UP_45);
-
-        plot.getRangeAxis().setLabelFont(FUENTE_BOLD);
-        plot.getRangeAxis().setTickLabelFont(FUENTE_NORMAL);
-    }
-
-    private JLabel crearTarjeta(JPanel contenedor, String titulo) {
-        JPanel card = new JPanel(new BorderLayout(6, 6));
-        estilizarTarjeta(card);
-
-        JLabel lblTitulo = new JLabel(titulo);
-        lblTitulo.setFont(FUENTE_NORMAL);
-        lblTitulo.setForeground(TEXTO_SECUNDARIO);
-
-        JLabel lblValor = new JLabel("0");
-        lblValor.setFont(FUENTE_METRICA);
-        lblValor.setForeground(AZUL_PRIMARIO);
-
-        card.add(lblTitulo, BorderLayout.NORTH);
-        card.add(lblValor, BorderLayout.CENTER);
-        contenedor.add(card);
-        return lblValor;
-    }
-
-    private JPanel crearPanelRanking() {
-        JPanel panel = new JPanel(new BorderLayout(10, 10));
-        panel.setBackground(FONDO_APP);
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 10, 10, 10));
-
-        JPanel filtros = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 8));
-        estilizarTarjeta(filtros);
-
-        JLabel lblEspecie = new JLabel("Especie:");
-        lblEspecie.setFont(FUENTE_BOLD);
-        lblEspecie.setForeground(TEXTO_OSCURO);
-
-        cmbEspecie = new JComboBox<>(new String[]{"Todas", "perro", "gato", "otro"});
-        cmbEspecie.setFont(FUENTE_NORMAL);
-
-        JLabel lblGravedad = new JLabel("Gravedad mínima:");
-        lblGravedad.setFont(FUENTE_BOLD);
-        lblGravedad.setForeground(TEXTO_OSCURO);
-
-        cmbGravedadMin = new JComboBox<>(new String[]{"Todas (1+)", "2+", "3+", "4+", "5"});
-        cmbGravedadMin.setFont(FUENTE_NORMAL);
-
-        JButton btnAplicarFiltros = new JButton("Aplicar filtros");
-        estilizarBotonPrimario(btnAplicarFiltros);
-        btnAplicarFiltros.addActionListener(e -> refrescarRanking());
-
-        filtros.add(lblEspecie);
-        filtros.add(cmbEspecie);
-        filtros.add(lblGravedad);
-        filtros.add(cmbGravedadMin);
-        filtros.add(btnAplicarFiltros);
-
-        modeloRanking = new DefaultTableModel(
-                new Object[]{"ID", "Nombre", "Especie", "Gravedad", "Días sin at.", "Costo ($)", "Prioridad", "Decisión"},
-                0
-        ) {
+        // Pestaña 3: Ranking y Explicación
+        modeloRanking = new DefaultTableModel(COLUMNAS_RANKING, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return false;
             }
         };
         tablaRanking = new JTable(modeloRanking);
-        estilizarTabla(tablaRanking, 7);
-        if (tablaRanking.getColumnModel().getColumnCount() > 7) {
-            tablaRanking.getColumnModel().getColumn(7).setPreferredWidth(210);
-        }
+        tablaRanking.setRowHeight(24);
+        tablaRanking.setDefaultRenderer(Object.class, crearRendererEstadoRanking());
+        txtDetalleExplicacion = new JTextArea(5, 80);
+        txtDetalleExplicacion.setEditable(false);
+        txtDetalleExplicacion.setLineWrap(true);
+        txtDetalleExplicacion.setWrapStyleWord(true);
+        JPanel panelRanking = crearPanelRanking();
+
+        // Pestaña 4: Escenarios y Parámetros
+        txtComparacionEscenarios.setEditable(false);
+        txtComparacionEscenarios.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        JPanel panelEscenarios = crearPanelEscenarios();
+
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.addTab("1. Carga de Datos (ETL)", panelEtl);
+        tabs.addTab("2. Tablero e Indicadores", panelIndicadores);
+        tabs.addTab("3. Ranking y Explicación", panelRanking);
+        tabs.addTab("4. Escenarios y Parámetros", panelEscenarios);
+
+        add(banner, BorderLayout.NORTH);
+        add(tabs, BorderLayout.CENTER);
+
+        btnCargarCsv.addActionListener(e -> seleccionarYProcesarCsv());
+
+        // Carga inicial desde BD si ya existen casos
+        refrescarDecisionesDesdeBd();
+    }
+
+    private void configurarValoresInicialesModelo() {
+        configuracion.setPresupuestoSemanal(5000.0);
+        configuracion.setFactorCosto(1.0);
+        configuracion.setPesoGravedad(0.40);
+        configuracion.setPesoDiasSinAtencion(0.25);
+        configuracion.setPesoVulnerabilidad(0.20);
+        configuracion.setPesoRiesgoSanitario(0.15);
+    }
+
+    private JPanel crearPanelIndicadores() {
+        JPanel contenedor = new JPanel(new BorderLayout(12, 12));
+        contenedor.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+
+        JPanel superior = new JPanel(new BorderLayout(10, 10));
+        JPanel grid = new JPanel(new GridLayout(2, 4, 12, 12));
+        grid.add(crearTarjetaIndicador("Casos Pendientes", lblTotalPendientes));
+        grid.add(crearTarjetaIndicador("Críticos (Gravedad ≥ 4)", lblCriticosPendientes));
+        grid.add(crearTarjetaIndicador("Cobertura Presupuesto", lblCoberturaPresupuesto));
+        grid.add(crearTarjetaIndicador("Casos Cubiertos", lblCasosCubiertos));
+        grid.add(crearTarjetaIndicador("Costo Medio / Caso", lblCostoMedio));
+        grid.add(crearTarjetaIndicador("Días Prom. Sin Atención", lblDiasPromedio));
+        grid.add(crearTarjetaIndicador("Costo Total Cubierto", lblCostoCubierto));
+        grid.add(crearTarjetaIndicador("Presupuesto Restante", lblPresupuestoRestante));
+
+        superior.add(grid, BorderLayout.CENTER);
+        superior.setPreferredSize(new Dimension(0, 230));
+
+        panelGraficas.setBorder(BorderFactory.createTitledBorder("Gráficas de Cobertura y Casos"));
+
+        JPanel pie = new JPanel(new BorderLayout());
+        lblAlertaInsuficientes.setForeground(new Color(180, 83, 9));
+        lblAlertaInsuficientes.setFont(new Font("SansSerif", Font.BOLD, 12));
+
+        JButton btnRefrescar = new JButton("Actualizar indicadores");
+        btnRefrescar.addActionListener(e -> refrescarDecisionesDesdeBd());
+
+        pie.add(lblAlertaInsuficientes, BorderLayout.WEST);
+        pie.add(btnRefrescar, BorderLayout.EAST);
+
+        contenedor.add(superior, BorderLayout.NORTH);
+        contenedor.add(panelGraficas, BorderLayout.CENTER);
+        contenedor.add(pie, BorderLayout.SOUTH);
+        return contenedor;
+    }
+
+    private JPanel crearPanelGraficas() {
+        return new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+                int w = getWidth();
+                int h = getHeight();
+
+                g2.setColor(Color.WHITE);
+                g2.fillRect(0, 0, w, h);
+
+                double coberturaPct = Math.min(100.0, Math.max(0.0, indicadoresActuales.getCoberturaPresupuestoPct()));
+                double cubiertosPct = Math.min(100.0, Math.max(0.0, indicadoresActuales.getCasosCubiertosPct()));
+
+                int margenX = 24;
+                int anchoBarraMax = Math.max(140, w - (margenX * 2) - 210);
+                int altoBarra = 24;
+
+                g2.setFont(new Font("SansSerif", Font.BOLD, 13));
+                g2.setColor(new Color(15, 23, 42));
+                g2.drawString("Cobertura de presupuesto semanal", margenX, 38);
+
+                g2.setColor(new Color(226, 232, 240));
+                g2.fillRoundRect(margenX, 48, anchoBarraMax, altoBarra, 8, 8);
+
+                g2.setColor(new Color(29, 78, 216));
+                g2.fillRoundRect(margenX, 48, (int) (anchoBarraMax * (coberturaPct / 100.0)), altoBarra, 8, 8);
+
+                g2.drawString(
+                        String.format(Locale.US, "%.1f%% ($%.2f)", coberturaPct, indicadoresActuales.getCostoTotalCubierto()),
+                        margenX + anchoBarraMax + 14,
+                        65
+                );
+
+                g2.setColor(new Color(15, 23, 42));
+                g2.drawString("Porcentaje de casos cubiertos", margenX, 104);
+
+                g2.setColor(new Color(226, 232, 240));
+                g2.fillRoundRect(margenX, 114, anchoBarraMax, altoBarra, 8, 8);
+
+                g2.setColor(new Color(22, 163, 74));
+                g2.fillRoundRect(margenX, 114, (int) (anchoBarraMax * (cubiertosPct / 100.0)), altoBarra, 8, 8);
+
+                g2.drawString(
+                        String.format(Locale.US, "%.1f%% (%d pendientes)", cubiertosPct, indicadoresActuales.getTotalPendientes()),
+                        margenX + anchoBarraMax + 14,
+                        131
+                );
+
+                g2.dispose();
+            }
+        };
+    }
+
+    private JPanel crearTarjetaIndicador(String titulo, JLabel valorLabel) {
+        JPanel card = new JPanel(new BorderLayout(4, 4));
+        card.setBackground(Color.WHITE);
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(203, 213, 225)),
+                BorderFactory.createEmptyBorder(10, 12, 10, 12)
+        ));
+
+        JLabel lblTit = new JLabel(titulo);
+        lblTit.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        lblTit.setForeground(new Color(100, 116, 139));
+
+        valorLabel.setFont(new Font("SansSerif", Font.BOLD, 18));
+        valorLabel.setForeground(new Color(15, 23, 42));
+
+        card.add(lblTit, BorderLayout.NORTH);
+        card.add(valorLabel, BorderLayout.CENTER);
+        return card;
+    }
+
+    private JPanel crearPanelRanking() {
+        JPanel panel = new JPanel(new BorderLayout(10, 10));
+        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+
         tablaRanking.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
-                mostrarExplicacionFilaSeleccionada();
+                int fila = tablaRanking.getSelectedRow();
+                if (fila >= 0 && fila < evaluacionesActuales.size()) {
+                    txtDetalleExplicacion.setText(evaluacionesActuales.get(fila).getExplicacion());
+                }
             }
         });
 
-        txtExplicacion = new JTextArea(4, 60);
-        txtExplicacion.setEditable(false);
-        txtExplicacion.setLineWrap(true);
-        txtExplicacion.setWrapStyleWord(true);
-        txtExplicacion.setFont(FUENTE_NORMAL);
-        txtExplicacion.setForeground(TEXTO_OSCURO);
-        txtExplicacion.setBackground(BLANCO_TARJETA);
-        txtExplicacion.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
-
-        JScrollPane scrollExplicacion = new JScrollPane(txtExplicacion);
-        scrollExplicacion.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDE_SUAVE, 1, true),
-                BorderFactory.createTitledBorder("Explicación del caso seleccionado")
-        ));
-
         JScrollPane scrollTabla = new JScrollPane(tablaRanking);
-        scrollTabla.setBorder(BorderFactory.createLineBorder(BORDE_SUAVE, 1, true));
-        scrollTabla.getViewport().setBackground(BLANCO_TARJETA);
+        scrollTabla.setBorder(BorderFactory.createTitledBorder("Priorización y Asignación Presupuestal"));
 
-        JPanel centro = new JPanel(new BorderLayout(10, 10));
-        centro.setOpaque(false);
-        centro.add(scrollTabla, BorderLayout.CENTER);
-        centro.add(scrollExplicacion, BorderLayout.SOUTH);
+        JScrollPane scrollExplicacion = new JScrollPane(txtDetalleExplicacion);
+        scrollExplicacion.setBorder(BorderFactory.createTitledBorder("Explicación detallada del cálculo"));
 
-        panel.add(filtros, BorderLayout.NORTH);
-        panel.add(centro, BorderLayout.CENTER);
+        panel.add(scrollTabla, BorderLayout.CENTER);
+        panel.add(scrollExplicacion, BorderLayout.SOUTH);
         return panel;
+    }
+
+    private DefaultTableCellRenderer crearRendererEstadoRanking() {
+        return new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(
+                    JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+                Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                String estado = row >= 0 && row < evaluacionesActuales.size()
+                        ? evaluacionesActuales.get(row).getEstadoDecision()
+                        : "";
+
+                if ("EMERGENCIA".equals(estado)) {
+                    c.setBackground(new Color(254, 202, 202));
+                    c.setForeground(new Color(153, 27, 27));
+                } else if ("CUBIERTO".equals(estado)) {
+                    c.setBackground(new Color(220, 252, 231));
+                    c.setForeground(new Color(22, 101, 52));
+                } else if ("PRIORIDAD_ALTA_SIN_COBERTURA".equals(estado)) {
+                    c.setBackground(new Color(254, 243, 199));
+                    c.setForeground(new Color(146, 64, 14));
+                } else {
+                    c.setBackground(isSelected ? table.getSelectionBackground() : Color.WHITE);
+                    c.setForeground(isSelected ? table.getSelectionForeground() : new Color(31, 41, 55));
+                }
+                return c;
+            }
+        };
     }
 
     private JPanel crearPanelEscenarios() {
         JPanel panel = new JPanel(new BorderLayout(10, 10));
-        panel.setBackground(FONDO_APP);
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 10, 10, 10));
+        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
 
-        JPanel form = new JPanel(new GridLayout(3, 4, 10, 10));
-        estilizarTarjeta(form);
-        form.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDE_SUAVE, 1, true),
-                BorderFactory.createCompoundBorder(
-                        BorderFactory.createTitledBorder("Parámetros del modelo y presupuesto"),
-                        BorderFactory.createEmptyBorder(8, 10, 8, 10)
-                )
-        ));
-
-        txtPresupuesto = new JTextField(String.valueOf(config.getPresupuestoSemanal()));
-        txtFactorCosto = new JTextField(String.valueOf(config.getFactorCosto()));
-        txtPesoGravedad = new JTextField(String.valueOf(config.getPesoGravedad()));
-        txtPesoDias = new JTextField(String.valueOf(config.getPesoDiasSinAtencion()));
-        txtPesoVuln = new JTextField(String.valueOf(config.getPesoVulnerabilidad()));
-        txtPesoRiesgo = new JTextField(String.valueOf(config.getPesoRiesgoSanitario()));
-
-        for (JTextField campo : new JTextField[]{
-                txtPresupuesto, txtFactorCosto, txtPesoGravedad, txtPesoDias, txtPesoVuln, txtPesoRiesgo
-        }) {
-            campo.setFont(FUENTE_NORMAL);
-        }
-
-        form.add(crearEtiquetaCampo("Presupuesto semanal ($):"));
-        form.add(txtPresupuesto);
-        form.add(crearEtiquetaCampo("Factor de costo (ej. 1.2):"));
+        JPanel form = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 6));
+        form.add(new JLabel("Presupuesto semanal ($):"));
+        form.add(txtPresupuestoSemanal);
+        form.add(new JLabel("Factor costo:"));
         form.add(txtFactorCosto);
-
-        form.add(crearEtiquetaCampo("Peso gravedad:"));
+        form.add(new JLabel("Peso gravedad:"));
         form.add(txtPesoGravedad);
-        form.add(crearEtiquetaCampo("Peso días sin atención:"));
+        form.add(new JLabel("Peso días:"));
         form.add(txtPesoDias);
-
-        form.add(crearEtiquetaCampo("Peso vulnerabilidad:"));
-        form.add(txtPesoVuln);
-        form.add(crearEtiquetaCampo("Peso riesgo sanitario:"));
+        form.add(new JLabel("Peso vuln.:"));
+        form.add(txtPesoVulnerabilidad);
+        form.add(new JLabel("Peso riesgo:"));
         form.add(txtPesoRiesgo);
 
-        JPanel acciones = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
-        acciones.setOpaque(false);
+        JButton btnAplicarYComparar = new JButton("Aplicar y comparar escenarios");
+        btnAplicarYComparar.addActionListener(e -> aplicarParametrosYComparar());
+        form.add(btnAplicarYComparar);
 
-        JButton btnEvaluar = new JButton("Aplicar parámetros y recalcular");
-        estilizarBotonPrimario(btnEvaluar);
+        JScrollPane scrollEsc = new JScrollPane(txtComparacionEscenarios);
+        scrollEsc.setBorder(BorderFactory.createTitledBorder("Comparativa de Escenarios"));
 
-        JButton btnComparar = new JButton("Comparar 3 escenarios (Base, +Presupuesto, Costos +20%)");
-        estilizarBotonSecundario(btnComparar);
-
-        btnEvaluar.addActionListener(e -> aplicarParametrosYEvaluar());
-        btnComparar.addActionListener(e -> compararTresEscenarios());
-
-        acciones.add(btnEvaluar);
-        acciones.add(btnComparar);
-
-        JPanel norte = new JPanel(new BorderLayout(0, 6));
-        norte.setOpaque(false);
-        norte.add(form, BorderLayout.CENTER);
-        norte.add(acciones, BorderLayout.SOUTH);
-
-        txtComparacionEscenarios = new JTextArea();
-        txtComparacionEscenarios.setEditable(false);
-        txtComparacionEscenarios.setFont(new Font("Consolas", Font.PLAIN, 12));
-        txtComparacionEscenarios.setBackground(BLANCO_TARJETA);
-        txtComparacionEscenarios.setForeground(TEXTO_OSCURO);
-        txtComparacionEscenarios.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
-
-        JScrollPane scrollEscenarios = new JScrollPane(txtComparacionEscenarios);
-        scrollEscenarios.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDE_SUAVE, 1, true),
-                BorderFactory.createTitledBorder("Resultados y comparación de escenarios")
-        ));
-
-        panel.add(norte, BorderLayout.NORTH);
-        panel.add(scrollEscenarios, BorderLayout.CENTER);
+        panel.add(form, BorderLayout.NORTH);
+        panel.add(scrollEsc, BorderLayout.CENTER);
         return panel;
     }
 
-    private JLabel crearEtiquetaCampo(String texto) {
-        JLabel lbl = new JLabel(texto);
-        lbl.setFont(FUENTE_BOLD);
-        lbl.setForeground(TEXTO_OSCURO);
-        return lbl;
+    private void configurarAnchosAnomalias() {
+        int[] anchos = {70, 75, 130, 90, 95, 85, 115, 145, 115, 85, 95, 105, 360, 180};
+        for (int i = 0; i < anchos.length && i < tablaAnomalias.getColumnCount(); i++) {
+            tablaAnomalias.getColumnModel().getColumn(i).setPreferredWidth(anchos[i]);
+        }
     }
 
-    private void seleccionarYProcesarCsv(boolean reemplazarAnteriores) {
-        JFileChooser chooser = new JFileChooser(new File("data"));
+    private void seleccionarYProcesarCsv() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileFilter(new FileNameExtensionFilter("Archivos CSV (*.csv)", "csv"));
         int opcion = chooser.showOpenDialog(this);
-        if (opcion == JFileChooser.APPROVE_OPTION) {
-            try {
-                File archivo = chooser.getSelectedFile();
-                ResultadoEtl res = etlService.procesarCsv(archivo, reemplazarAnteriores);
-
-                lblResumenEtl.setText(String.format(
-                        "Carga #%d (%s) -> Leídos: %d | Válidos: %d | Rechazados: %d",
-                        res.getIdCarga(), res.getNombreArchivo(),
-                        res.getTotalLeidos(), res.getTotalValidos(), res.getTotalRechazados()
-                ));
-                lblResumenEtl.setForeground(TEXTO_OSCURO);
-
-                modeloAnomalias.setRowCount(0);
-                for (AnomaliaETL a : res.getAnomalias()) {
-                    modeloAnomalias.addRow(new Object[]{
-                            a.getFilaCsv(), a.getIdCasoRaw(), a.getNombreRaw(), a.getMotivoRechazo()
-                    });
-                }
-
-                cargarDatosDesdeBd();
-                JOptionPane.showMessageDialog(this, "ETL completado correctamente.");
-            } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "Error en ETL: " + ex.getMessage(),
-                        "Error", JOptionPane.ERROR_MESSAGE);
-            }
+        if (opcion != JFileChooser.APPROVE_OPTION) {
+            return;
         }
-    }
 
-    private void cargarDatosDesdeBd() {
-        casosActuales = casoRepository.obtenerCasosPendientes();
-        recalcularTodo();
-    }
-
-    private void aplicarParametrosYEvaluar() {
+        File archivo = chooser.getSelectedFile();
         try {
-            double presupuesto = Double.parseDouble(txtPresupuesto.getText().trim());
-            double factor = Double.parseDouble(txtFactorCosto.getText().trim());
-            double pGrav = Double.parseDouble(txtPesoGravedad.getText().trim());
-            double pDias = Double.parseDouble(txtPesoDias.getText().trim());
-            double pVuln = Double.parseDouble(txtPesoVuln.getText().trim());
-            double pRiesgo = Double.parseDouble(txtPesoRiesgo.getText().trim());
-
-            if (presupuesto < 0 || factor <= 0) {
-                throw new IllegalArgumentException("Presupuesto debe ser >= 0 y factor de costo > 0.");
-            }
-            double sumaPesos = pGrav + pDias + pVuln + pRiesgo;
-            if (Math.abs(sumaPesos - 1.0) > 0.01) {
-                throw new IllegalArgumentException(
-                        String.format(Locale.US, "La suma de pesos debe ser 1.0 (actual: %.2f).", sumaPesos)
-                );
-            }
-
-            config.setPresupuestoSemanal(presupuesto);
-            config.setFactorCosto(factor);
-            config.setPesoGravedad(pGrav);
-            config.setPesoDiasSinAtencion(pDias);
-            config.setPesoVulnerabilidad(pVuln);
-            config.setPesoRiesgoSanitario(pRiesgo);
-
-            recalcularTodo();
+            ResultadoEtl resultado = etlService.procesarCsv(archivo, chkReemplazar.isSelected());
+            ultimoResumenEtl = String.format(
+                    "Carga #%d (%s) -> Leídos: %d | Válidos: %d | Rechazados: %d",
+                    resultado.getIdCarga(),
+                    resultado.getNombreArchivo(),
+                    resultado.getTotalLeidos(),
+                    resultado.getTotalValidos(),
+                    resultado.getTotalRechazados()
+            );
+            lblResumenCarga.setText(ultimoResumenEtl);
+            cargarTablaAnomalias(resultado);
+            refrescarDecisionesDesdeBd();
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Parámetros inválidos: " + ex.getMessage(),
-                    "Validación", JOptionPane.WARNING_MESSAGE);
-        }
-    }
-
-    private void recalcularTodo() {
-        evaluacionesActuales = presupuestoSelector.evaluarCasos(casosActuales, config);
-        ResumenIndicadores ind = indicadoresService.calcular(evaluacionesActuales, config);
-
-        lblCriticos.setText(String.valueOf(ind.getCasosCriticosPendientes()));
-        lblCoberturaPresupuesto.setText(ind.getCoberturaPresupuestoPct() + "%");
-        lblCasosCubiertos.setText(ind.getCasosCubiertosPct() + "%");
-        lblCostoMedio.setText(String.format(Locale.US, "$%.2f", ind.getCostoMedioPorCaso()));
-        lblDiasPromedio.setText(ind.getDiasPromedioSinAtencion() + " días");
-
-        boolean hayAlertaSinCobertura = evaluacionesActuales.stream()
-                .anyMatch(ev -> "PRIORIDAD_ALTA_SIN_COBERTURA".equals(ev.getEstadoDecision()));
-
-        if (ind.isDatosInsuficientes()) {
-            lblAlertaTablero.setText("AVISO: Menos de 3 casos válidos");
-            lblAlertaTablero.setForeground(ALERTA_FG);
-            panelAlertaTablero.setBackground(ALERTA_BG);
-        } else if (hayAlertaSinCobertura) {
-            lblAlertaTablero.setText("ALERTA: Caso de prioridad alta sin cobertura");
-            lblAlertaTablero.setForeground(EMERGENCIA_FG);
-            panelAlertaTablero.setBackground(EMERGENCIA_BG);
-        } else {
-            lblAlertaTablero.setText("Estado: Evaluación actualizada");
-            lblAlertaTablero.setForeground(CUBIERTO_FG);
-            panelAlertaTablero.setBackground(CUBIERTO_BG);
-        }
-
-        datasetGrafica.clear();
-        for (ResultadoEvaluacion ev : evaluacionesActuales) {
-            datasetGrafica.addValue(
-                    ev.getPuntuacion(),
-                    "Prioridad",
-                    "#" + ev.getCaso().getIdCaso() + " " + ev.getCaso().getNombre()
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Error al procesar el CSV: " + ex.getMessage(),
+                    "Error ETL",
+                    JOptionPane.ERROR_MESSAGE
             );
         }
-
-        refrescarRanking();
     }
 
-    private void refrescarRanking() {
-        String especieFiltro = (String) cmbEspecie.getSelectedItem();
-        String gravFiltro = (String) cmbGravedadMin.getSelectedItem();
-        int minGravedad = 1;
-        if (gravFiltro != null && !gravFiltro.startsWith("Todas")) {
-            minGravedad = Integer.parseInt(gravFiltro.replace("+", ""));
+    private void cargarTablaAnomalias(ResultadoEtl resultado) {
+        modeloAnomalias.setRowCount(0);
+        if (resultado == null || resultado.getAnomalias() == null) {
+            return;
         }
 
+        for (AnomaliaETL a : resultado.getAnomalias()) {
+            modeloAnomalias.addRow(new Object[]{
+                a.getFilaCsv(),
+                a.getIdCasoRaw(),
+                a.getNombreRaw(),
+                a.getEspecieRaw(),
+                a.getEdadMesesRaw(),
+                a.getGravedadRaw(),
+                a.getFechaIngresoRaw(),
+                a.getFechaUltimaAtencionRaw(),
+                a.getCostoEstimadoRaw(),
+                a.getVacunadoRaw(),
+                a.getEsterilizadoRaw(),
+                a.getUrgenciaVitalRaw(),
+                a.getMotivoRechazo(),
+                a.getColumnasInvalidas()
+            });
+        }
+    }
+
+    private void aplicarParametrosYComparar() {
+        try {
+            configuracion.setPresupuestoSemanal(Double.parseDouble(txtPresupuestoSemanal.getText().trim()));
+            configuracion.setFactorCosto(Double.parseDouble(txtFactorCosto.getText().trim()));
+            configuracion.setPesoGravedad(Double.parseDouble(txtPesoGravedad.getText().trim()));
+            configuracion.setPesoDiasSinAtencion(Double.parseDouble(txtPesoDias.getText().trim()));
+            configuracion.setPesoVulnerabilidad(Double.parseDouble(txtPesoVulnerabilidad.getText().trim()));
+            configuracion.setPesoRiesgoSanitario(Double.parseDouble(txtPesoRiesgo.getText().trim()));
+
+            refrescarDecisionesDesdeBd();
+        } catch (NumberFormatException ex) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Verifica que todos los parámetros numéricos tengan formato válido.",
+                    "Parámetros inválidos",
+                    JOptionPane.WARNING_MESSAGE
+            );
+        }
+    }
+
+    private void refrescarDecisionesDesdeBd() {
+        try {
+            casosActuales = casoRepository.obtenerCasosPendientes();
+            evaluacionesActuales = presupuestoSelector.evaluarCasos(casosActuales, configuracion);
+            indicadoresActuales = indicadoresService.calcular(evaluacionesActuales, configuracion);
+
+            actualizarIndicadoresUi();
+            actualizarRankingUi();
+            txtComparacionEscenarios.setText(escenarioService.compararEscenarios(
+                    casosActuales, configuracion, configuracion.getPresupuestoSemanal()
+            ));
+        } catch (Exception ex) {
+            txtComparacionEscenarios.setText("No se pudieron cargar casos pendientes: " + ex.getMessage());
+        }
+    }
+
+    private void actualizarIndicadoresUi() {
+        lblTotalPendientes.setText(String.valueOf(indicadoresActuales.getTotalPendientes()));
+        lblCriticosPendientes.setText(String.valueOf(indicadoresActuales.getCasosCriticosPendientes()));
+        lblCoberturaPresupuesto.setText(String.format(Locale.US, "%.1f%%", indicadoresActuales.getCoberturaPresupuestoPct()));
+        lblCasosCubiertos.setText(String.format(Locale.US, "%.1f%%", indicadoresActuales.getCasosCubiertosPct()));
+        lblCostoMedio.setText(String.format(Locale.US, "$%.2f", indicadoresActuales.getCostoMedioPorCaso()));
+        lblDiasPromedio.setText(String.format(Locale.US, "%.1f días", indicadoresActuales.getDiasPromedioSinAtencion()));
+        lblCostoCubierto.setText(String.format(Locale.US, "$%.2f", indicadoresActuales.getCostoTotalCubierto()));
+        lblPresupuestoRestante.setText(String.format(Locale.US, "$%.2f", indicadoresActuales.getPresupuestoRestante()));
+
+        lblAlertaInsuficientes.setText(
+                indicadoresActuales.isDatosInsuficientes()
+                        ? "Aviso: hay menos de 3 casos pendientes; los indicadores estadísticos pueden ser limitados."
+                        : ""
+        );
+        panelGraficas.repaint();
+    }
+
+    private void actualizarRankingUi() {
         modeloRanking.setRowCount(0);
+        int pos = 1;
         for (ResultadoEvaluacion ev : evaluacionesActuales) {
             CasoAnimal c = ev.getCaso();
-            boolean pasaEspecie = especieFiltro == null || "Todas".equalsIgnoreCase(especieFiltro)
-                    || c.getEspecie().equalsIgnoreCase(especieFiltro);
-            boolean pasaGravedad = c.getGravedad() >= minGravedad;
-
-            if (pasaEspecie && pasaGravedad) {
-                modeloRanking.addRow(new Object[]{
-                        c.getIdCaso(),
-                        c.getNombre(),
-                        c.getEspecie(),
-                        c.getGravedad(),
-                        c.getDiasSinAtencion(),
-                        String.format(Locale.US, "%.2f", ev.getCostoAjustado()),
-                        String.format(Locale.US, "%.1f", ev.getPuntuacion()),
-                        ev.getEstadoDecision()
-                });
-            }
+            modeloRanking.addRow(new Object[]{
+                "EMERGENCIA".equals(ev.getEstadoDecision()) ? "URG" : pos++,
+                c.getIdCaso(),
+                c.getNombre(),
+                c.getEspecie(),
+                c.getGravedad(),
+                c.getDiasSinAtencion(),
+                String.format(Locale.US, "%.1f", ev.getPuntuacion()),
+                String.format(Locale.US, "$%.2f", ev.getCostoAjustado()),
+                ev.getEstadoDecision(),
+                ev.getExplicacion()
+            });
         }
-
-        estilizarTabla(tablaRanking, 7);
-        if (tablaRanking.getColumnModel().getColumnCount() > 7) {
-            tablaRanking.getColumnModel().getColumn(7).setPreferredWidth(210);
-        }
-
-        if (modeloRanking.getRowCount() > 0) {
-            tablaRanking.setRowSelectionInterval(0, 0);
-            mostrarExplicacionFilaSeleccionada();
-        } else {
-            txtExplicacion.setText("No hay casos que cumplan con los filtros seleccionados.");
-        }
+        txtDetalleExplicacion.setText(
+                evaluacionesActuales.isEmpty() ? "" : evaluacionesActuales.get(0).getExplicacion()
+        );
     }
 
-    private void mostrarExplicacionFilaSeleccionada() {
-        int fila = tablaRanking.getSelectedRow();
-        if (fila < 0) {
+    private void exportarReporteTxt() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File("reporte_patitas_decide.txt"));
+        chooser.setFileFilter(new FileNameExtensionFilter("Archivos de texto (*.txt)", "txt"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
         }
-        int idCaso = (int) modeloRanking.getValueAt(fila, 0);
-        for (ResultadoEvaluacion ev : evaluacionesActuales) {
-            if (ev.getCaso().getIdCaso() == idCaso) {
-                txtExplicacion.setText(ev.getExplicacion());
-                break;
-            }
-        }
-    }
 
-    private void compararTresEscenarios() {
-        if (casosActuales.isEmpty()) {
-            txtComparacionEscenarios.setText("No hay casos cargados en la base de datos para comparar escenarios.");
-            return;
+        File destino = chooser.getSelectedFile();
+        if (!destino.getName().toLowerCase(Locale.ROOT).endsWith(".txt")) {
+            destino = new File(destino.getParentFile(), destino.getName() + ".txt");
         }
-        double presupuestoBase = config.getPresupuestoSemanal() > 0 ? config.getPresupuestoSemanal() : 2500.0;
-        String texto = escenarioService.compararEscenarios(casosActuales, config, presupuestoBase);
-        txtComparacionEscenarios.setText(texto);
-    }
 
-    private void exportarReporte() {
-        JFileChooser chooser = new JFileChooser(new File("data"));
-        chooser.setSelectedFile(new File("data/reporte_patitas_decide.txt"));
-        int opcion = chooser.showSaveDialog(this);
-        if (opcion == JFileChooser.APPROVE_OPTION) {
-            File destino = chooser.getSelectedFile();
-            try (PrintWriter pw = new PrintWriter(new FileWriter(destino, StandardCharsets.UTF_8))) {
-                pw.println("============================================================");
-                pw.println("      PATITAS DECIDE - REPORTE DE PRIORIZACIÓN VETERINARIA");
-                pw.println("============================================================");
-                pw.println("Fecha generación: " + LocalDateTime.now());
-                pw.printf(Locale.US, "Presupuesto semanal: $%.2f | Factor costo: %.2f%n",
-                        config.getPresupuestoSemanal(), config.getFactorCosto());
-                pw.println("------------------------------------------------------------");
-                int pos = 1;
-                for (ResultadoEvaluacion ev : evaluacionesActuales) {
-                    pw.printf(Locale.US, "%d. [%s] %s (ID %d) - Prioridad: %.1f - Costo: $%.2f%n   %s%n",
-                            pos++, ev.getEstadoDecision(), ev.getCaso().getNombre(),
-                            ev.getCaso().getIdCaso(), ev.getPuntuacion(),
-                            ev.getCostoAjustado(), ev.getExplicacion());
-                }
-                pw.println("============================================================");
-                JOptionPane.showMessageDialog(this, "Reporte guardado en:\n" + destino.getAbsolutePath());
-            } catch (IOException ex) {
-                JOptionPane.showMessageDialog(this, "Error al exportar: " + ex.getMessage(),
-                        "Error", JOptionPane.ERROR_MESSAGE);
+        try (PrintWriter pw = new PrintWriter(
+                new OutputStreamWriter(new FileOutputStream(destino), StandardCharsets.UTF_8))) {
+            pw.println("PATITAS DECIDE - REPORTE DE DECISIÓN VETERINARIA");
+            pw.println("Generado: " + LocalDateTime.now());
+            pw.println("Última carga ETL: " + ultimoResumenEtl);
+            pw.println("------------------------------------------------------------");
+            pw.printf(Locale.US, "Pendientes: %d | Críticos: %d | Cobertura: %.1f%% | Cubiertos: %.1f%%%n",
+                    indicadoresActuales.getTotalPendientes(),
+                    indicadoresActuales.getCasosCriticosPendientes(),
+                    indicadoresActuales.getCoberturaPresupuestoPct(),
+                    indicadoresActuales.getCasosCubiertosPct());
+            pw.printf(Locale.US, "Costo cubierto: $%.2f | Restante: $%.2f | Costo medio: $%.2f | Días prom: %.1f%n%n",
+                    indicadoresActuales.getCostoTotalCubierto(),
+                    indicadoresActuales.getPresupuestoRestante(),
+                    indicadoresActuales.getCostoMedioPorCaso(),
+                    indicadoresActuales.getDiasPromedioSinAtencion());
+
+            pw.println("=== RANKING Y ASIGNACIÓN ===");
+            for (ResultadoEvaluacion ev : evaluacionesActuales) {
+                pw.println(ev.getExplicacion());
             }
+
+            pw.println("\n=== ESCENARIOS ===");
+            pw.println(txtComparacionEscenarios.getText());
+
+            JOptionPane.showMessageDialog(this, "Reporte exportado en:\n" + destino.getAbsolutePath());
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Error al exportar reporte: " + ex.getMessage(),
+                    "Error",
+                    JOptionPane.ERROR_MESSAGE
+            );
         }
     }
 }

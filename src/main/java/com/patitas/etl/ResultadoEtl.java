@@ -14,6 +14,24 @@ public class ResultadoEtl {
     private List<CasoAnimal> casosValidos = new ArrayList<>();
     private List<AnomaliaETL> anomalias = new ArrayList<>();
 
+    public ResultadoEtl() {
+    }
+
+    public ResultadoEtl(
+            int idCarga,
+            String nombreArchivo,
+            int totalLeidos,
+            int totalValidos,
+            int totalRechazados,
+            List<AnomaliaETL> anomalias) {
+        this.idCarga = idCarga;
+        this.nombreArchivo = nombreArchivo;
+        this.totalLeidos = totalLeidos;
+        this.totalValidos = totalValidos;
+        this.totalRechazados = totalRechazados;
+        this.anomalias = anomalias != null ? anomalias : new ArrayList<>();
+    }
+
     public int getIdCarga() { return idCarga; }
     public void setIdCarga(int idCarga) { this.idCarga = idCarga; }
 

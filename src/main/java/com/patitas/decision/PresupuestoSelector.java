@@ -27,7 +27,7 @@ public class PresupuestoSelector {
 
         ordinarios.sort(Comparator
                 .comparingDouble(ResultadoEvaluacion::getPuntuacion).reversed()
-                .thenComparingInt((ResultadoEvaluacion r) -> r.getCaso().getGravedad()).reversed()
+                .thenComparing((ResultadoEvaluacion r) -> r.getCaso().getGravedad(), Comparator.reverseOrder())
                 .thenComparingDouble(ResultadoEvaluacion::getCostoAjustado));
 
         double presupuesto = Math.max(0.0, config.getPresupuestoSemanal());
